@@ -51,15 +51,14 @@ jobs:
       - name: Capacitor config
         working-directory: ${{ env.APP_DIR }}
         run: |
-          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-            cat > capacitor.config.json <<'EOF'
+          rm -f capacitor.config.ts capacitor.config.json
+          cat > capacitor.config.json <<'EOF'
           {
-            "appId": "com.lumen.studio",
-            "appName": "Lumen Studio",
+            "appId": "com.lumen.studio.vad",
+            "appName": "Lumen Studio VAD",
             "webDir": "dist"
           }
           EOF
-          fi
 
       - name: Add Android and sync web build
         working-directory: ${{ env.APP_DIR }}
@@ -73,5 +72,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lumen-debug-apk
+          name: lumen-vad-debug-apk
           path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
