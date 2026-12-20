@@ -1,78 +1,38 @@
-name: Build Lumen APK
+name: Build Lumen Studio
 
 on:
   push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: |
-          ZIP=$(ls *.zip | head -n 1)
-          echo "Using $ZIP"
-          mkdir -p unpacked
-          unzip -q -o "$ZIP" -d unpacked
-          PKG=$(find unpacked -name package.json -not -path "*/node_modules/*" | head -n 1)
-          DIR=$(dirname "$PKG")
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
+      - run: npm ci
 
-      - name: Build the web app
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          npm install
-          npm run build
-
-      - name: Create the Android wrapper
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          npm install --no-save @capacitor/cli@7 @capacitor/android@7
-          cat > capacitor.config.json <<'EOF'
-          {
-            "appId": "com.lumen.studio",
-            "appName": "Lumen Studio",
-            "webDir": "dist"
-          }
-          EOF
-          npx cap add android
-          sed -i 's#<application#<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n    <application#' android/app/src/main/AndroidManifest.xml
-          npx cap sync android
-
-      - name: Restore the signing key
+      - name: Cache Whisper model
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: lumen-debug-keystore-v1
+          path: public/models
+          key: whisper-${{ hashFiles('src/audio/whisper/config.ts') }}
 
-      - name: Keep the same signing key between builds
-        run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
-              -storepass android -keypass android -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
+      - name: Download Whisper model (skipped files are reused from cache)
+        run: npm run whisper:setup
 
-      - name: Build APK
-        working-directory: ${{ env.PROJECT_DIR }}/android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
 
       - uses: actions/upload-artifact@v4
         with:
-          name: lumen-debug-apk
-          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: lumen-dist
+          path: dist
