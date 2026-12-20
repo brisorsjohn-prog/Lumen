@@ -41,16 +41,6 @@ jobs:
           npm ci
           npm install --no-save @capacitor/cli@^7 @capacitor/android@^7
 
-      - name: Cache Whisper model
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.APP_DIR }}/public/models
-          key: whisper-${{ hashFiles('**/src/audio/whisper/config.ts') }}
-
-      - name: Download Whisper model
-        working-directory: ${{ env.APP_DIR }}
-        run: npm run whisper:setup
-
       - name: Typecheck, test, build
         working-directory: ${{ env.APP_DIR }}
         run: |
