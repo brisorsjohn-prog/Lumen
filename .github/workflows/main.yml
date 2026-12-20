@@ -30,9 +30,16 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ env.APP_DIR }}/package-lock.json
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Install
         working-directory: ${{ env.APP_DIR }}
-        run: npm ci
+        run: |
+          npm ci
+          npm install --no-save @capacitor/cli@^7 @capacitor/android@^7
 
       - name: Cache Whisper model
         uses: actions/cache@v4
@@ -50,6 +57,34 @@ jobs:
           npm run typecheck
           npm test
           npm run build
+
+      - name: Capacitor config
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+            cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.lumen.studio",
+            "appName": "Lumen Studio",
+            "webDir": "dist"
+          }
+          EOF
+          fi
+
+      - name: Add Android and sync web build
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          [ -d android ] || npx cap add android
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: ${{ env.APP_DIR }}/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumen-debug-apk
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
 
       - uses: actions/upload-artifact@v4
         with:
