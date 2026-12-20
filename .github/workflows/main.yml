@@ -6,9 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  APP_DIR: faceless-video-generator-app
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.APP_DIR }}
     steps:
       - uses: actions/checkout@v4
 
@@ -16,16 +22,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: ${{ env.APP_DIR }}/package-lock.json
 
       - run: npm ci
 
       - name: Cache Whisper model
         uses: actions/cache@v4
         with:
-          path: public/models
-          key: whisper-${{ hashFiles('src/audio/whisper/config.ts') }}
+          path: ${{ env.APP_DIR }}/public/models
+          key: whisper-${{ hashFiles(format('{0}/src/audio/whisper/config.ts', env.APP_DIR)) }}
 
-      - name: Download Whisper model (skipped files are reused from cache)
+      - name: Download Whisper model
         run: npm run whisper:setup
 
       - run: npm run typecheck
@@ -35,4 +42,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: lumen-dist
-          path: dist
+          path: ${{ env.APP_DIR }}/dist
