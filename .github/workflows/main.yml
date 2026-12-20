@@ -12,11 +12,17 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: ${{ env.APP_DIR }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Unzip the project
+        run: |
+          if [ ! -d "$APP_DIR" ]; then
+            ZIP=$(ls *.zip | sort -V | tail -1)
+            echo "Extracting $ZIP"
+            unzip -q -o "$ZIP"
+          fi
+          ls "$APP_DIR"
 
       - uses: actions/setup-node@v4
         with:
@@ -24,20 +30,26 @@ jobs:
           cache: npm
           cache-dependency-path: ${{ env.APP_DIR }}/package-lock.json
 
-      - run: npm ci
+      - name: Install
+        working-directory: ${{ env.APP_DIR }}
+        run: npm ci
 
       - name: Cache Whisper model
         uses: actions/cache@v4
         with:
           path: ${{ env.APP_DIR }}/public/models
-          key: whisper-${{ hashFiles(format('{0}/src/audio/whisper/config.ts', env.APP_DIR)) }}
+          key: whisper-${{ hashFiles('**/src/audio/whisper/config.ts') }}
 
       - name: Download Whisper model
+        working-directory: ${{ env.APP_DIR }}
         run: npm run whisper:setup
 
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - name: Typecheck, test, build
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
 
       - uses: actions/upload-artifact@v4
         with:
