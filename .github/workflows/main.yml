@@ -1,12 +1,8 @@
-name: Android debug APK (Lumen Studio)
+name: Build Lumen APK
 
 on:
   push:
-    branches: [main]
   workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   build:
@@ -16,18 +12,17 @@ jobs:
 
       - name: Unzip project
         run: |
-          zip=$(find . -name '*.zip' -not -path './.git/*' | head -n 1)
-          if [ -z "$zip" ]; then echo "No zip found, using the repo files"; exit 0; fi
-          echo "Unzipping $zip"
-          unzip -q -o "$zip" -d /tmp/project
-          pkg=$(find /tmp/project -name package.json -not -path '*/node_modules/*' -not -path '*/__MACOSX/*' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
-          if [ -z "$pkg" ]; then echo "::error::The zip has no package.json"; exit 1; fi
-          cp -a "$(dirname "$pkg")"/. .
+          ZIP=$(ls *.zip | head -n 1)
+          echo "Using $ZIP"
+          mkdir -p unpacked
+          unzip -q -o "$ZIP" -d unpacked
+          PKG=$(find unpacked -name package.json -not -path "*/node_modules/*" | head -n 1)
+          DIR=$(dirname "$PKG")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          package-manager-cache: false
 
       - uses: actions/setup-java@v5
         with:
@@ -35,85 +30,49 @@ jobs:
           java-version: 21
 
       - name: Build the web app
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          for f in package.json src/main.tsx src/utils/download.ts; do
-            test -f "$f" || { echo "::error::Missing $f - upload the full project zip to the repo"; exit 1; }
-          done
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npm install @capacitor/core@8 @capacitor/filesystem@8 @capacitor/share@8
-          cat > patch.mjs <<'PATCH'
-          import fs from "node:fs";
-          const f = "src/utils/download.ts";
-          const s = fs.readFileSync(f, "utf8");
-          const start = s.indexOf("export function downloadBlob");
-          const end = s.indexOf("export function downloadText");
-          if (start < 0 || end < start) throw new Error("Could not patch download.ts");
-          const imports = `import { Capacitor } from "@capacitor/core";
-          import { Directory, Filesystem } from "@capacitor/filesystem";
-          import { Share } from "@capacitor/share";
-
-          `;
-          const fn = `export function downloadBlob(blob: Blob, fileName: string): void {
-            if (Capacitor.isNativePlatform()) {
-              void shareNative(blob, fileName).catch((error) => window.alert("Export failed: " + error));
-              return;
-            }
-            const url = URL.createObjectURL(blob);
-            const anchor = document.createElement("a");
-            anchor.href = url;
-            anchor.download = fileName;
-            anchor.rel = "noopener";
-            anchor.style.display = "none";
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 5000);
-          }
-
-          async function shareNative(blob: Blob, fileName: string): Promise<void> {
-            const path = fileName.replace(/[^\\w.-]+/g, "_");
-            const size = 768 * 1024;
-            for (let at = 0; at === 0 || at < blob.size; at += size) {
-              const data = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-                reader.onerror = () => reject(reader.error);
-                reader.readAsDataURL(blob.slice(at, at + size));
-              });
-              const file = { path, data, directory: Directory.Cache };
-              if (at === 0) await Filesystem.writeFile(file);
-              else await Filesystem.appendFile(file);
-            }
-            const { uri } = await Filesystem.getUri({ path, directory: Directory.Cache });
-            await Share.share({ files: [uri] });
-          }
-
-          `;
-          fs.writeFileSync(f, imports + s.slice(0, start) + fn + s.slice(end));
-          PATCH
-          node patch.mjs
+          npm install
           npm run build
 
       - name: Create the Android wrapper
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          echo '{"appId":"com.lumen.studio","appName":"Lumen Studio","webDir":"dist"}' > capacitor.config.json
-          npm install @capacitor/android@8
-          npm install -D @capacitor/cli@8
+          npm install --no-save @capacitor/cli@7 @capacitor/android@7
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.lumen.studio",
+            "appName": "Lumen Studio",
+            "webDir": "dist"
+          }
+          EOF
           npx cap add android
+          sed -i 's#<application#<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          npx cap sync android
 
-      - name: Keep the same signing key between builds
+      - name: Restore the signing key
         uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: debug-keystore-lumen
+          key: lumen-debug-keystore-v1
+
+      - name: Keep the same signing key between builds
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+              -storepass android -keypass android -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build APK
-        working-directory: android
-        run: ./gradlew assembleDebug
+        working-directory: ${{ env.PROJECT_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
           name: lumen-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          
+          path: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
