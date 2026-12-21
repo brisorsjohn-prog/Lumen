@@ -11,7 +11,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -43,6 +43,34 @@ jobs:
         run: |
           npm install --legacy-peer-deps
           npm run build
+
+      - name: Bundle offline AI models
+        working-directory: app
+        run: |
+          npm install --legacy-peer-deps --no-save @huggingface/transformers@4.3.2
+          mkdir -p dist/vendor dist/models
+
+          echo 'export { pipeline, env } from "@huggingface/transformers";' > runtime-entry.js
+          npx --yes esbuild runtime-entry.js --bundle --format=esm --platform=browser --minify --outfile=dist/vendor/transformers.js
+
+          ORT=node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist
+          [ -d "$ORT" ] || ORT=node_modules/onnxruntime-web/dist
+          cp "$ORT"/ort-wasm-simd-threaded*.{mjs,wasm} dist/vendor/
+          rm -f dist/vendor/*jspi*
+
+          cat > fetch-models.mjs <<'JS'
+          import { writeFileSync } from "node:fs";
+          import { pipeline, env } from "@huggingface/transformers";
+          env.cacheDir = "./dist/models/";
+          await pipeline("automatic-speech-recognition", "onnx-community/whisper-base_timestamped", { dtype: "q8" });
+          await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2", { dtype: "q8" });
+          writeFileSync("dist/models/offline.json", JSON.stringify({ bundled: true }));
+          JS
+          node fetch-models.mjs
+
+          test -f dist/models/onnx-community/whisper-base_timestamped/config.json
+          test -f dist/models/Xenova/all-MiniLM-L6-v2/config.json
+          du -sh dist/models dist/vendor
 
       - name: Create Android project
         working-directory: app
