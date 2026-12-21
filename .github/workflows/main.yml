@@ -9,77 +9,71 @@ env:
   ZIP_NAME: lumen-timeline.zip
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Unzip project
+      - name: Unzip source
         run: |
-          ls -la
           if [ -f "$ZIP_NAME" ]; then ZIP="$ZIP_NAME"; else ZIP=$(find . -maxdepth 2 -name "*.zip" | head -1); fi
           echo "Using: $ZIP"
           unzip -q "$ZIP" -d unpacked
-          PKG=$(find unpacked -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -1)
-          mv "$(dirname "$PKG")" app_build
-          rm -rf app_build/node_modules
-          ls app_build
+          pkg=$(find unpacked -name package.json -not -path '*/node_modules/*' | awk '{print length, $0}' | sort -n | head -1 | cut -d' ' -f2-)
+          if [ -z "$pkg" ]; then
+            echo "No package.json inside the zip"
+            exit 1
+          fi
+          mv "$(dirname "$pkg")" app
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Install dependencies
-        working-directory: app_build
+      - name: Build web app
+        working-directory: app
         run: |
           npm install --legacy-peer-deps
-          npm install --legacy-peer-deps @capacitor/cli@^7 @capacitor/android@^7
+          npm run build
 
-      - name: Build web assets
-        working-directory: app_build
-        run: npm run build
-
-      - name: Create Capacitor config
-        working-directory: app_build
+      - name: Create Android project
+        working-directory: app
         run: |
-          cat > capacitor.config.json << 'EOF'
+          npm install --legacy-peer-deps @capacitor/core@^7 @capacitor/android@^7 @capacitor/filesystem@^7 @capacitor/share@^7
+          npm install --legacy-peer-deps -D @capacitor/cli@^7
+          cat > capacitor.config.json <<'JSON'
           {
             "appId": "com.lumen.studio.timeline",
             "appName": "Lumen Studio Timeline",
             "webDir": "dist"
           }
-          EOF
-
-      - name: Add Android platform
-        working-directory: app_build
-        run: |
+          JSON
           npx cap add android
           npx cap sync android
 
       - name: Allow saving to Downloads on Android 10
-        working-directory: app_build
+        working-directory: app
         run: |
           MANIFEST=android/app/src/main/AndroidManifest.xml
           sed -i 's#<application#<application android:requestLegacyExternalStorage="true"#' $MANIFEST
           grep -n "requestLegacyExternalStorage" $MANIFEST
 
       - name: Build debug APK
-        working-directory: app_build/android
+        working-directory: app/android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lumen-debug-apk
-          path: app_build/android/app/build/outputs/apk/debug/app-debug.apk
+          path: app/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
