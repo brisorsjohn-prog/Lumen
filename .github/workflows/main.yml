@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  ZIP_NAME: lumen-documents-save.zip
+  ZIP_NAME: lumen-manual-timing.zip
 
 jobs:
   build:
@@ -43,7 +43,7 @@ jobs:
           npm install --legacy-peer-deps
           npm install --legacy-peer-deps @capacitor/cli@^7 @capacitor/android@^7
 
-      - name: Build web assets (downloads wav2vec2 model)
+      - name: Build web assets
         working-directory: app_build
         run: npm run build
 
@@ -52,8 +52,8 @@ jobs:
         run: |
           cat > capacitor.config.json << 'EOF'
           {
-            "appId": "com.lumen.studio",
-            "appName": "Lumen Studio",
+            "appId": "com.lumen.studio.debug",
+            "appName": "Lumen Studio Debug",
             "webDir": "dist"
           }
           EOF
