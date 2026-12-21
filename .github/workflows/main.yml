@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  ZIP_NAME: lumen-manual-timing.zip
+  ZIP_NAME: lumen-timeline.zip
 
 jobs:
   build:
@@ -52,8 +52,8 @@ jobs:
         run: |
           cat > capacitor.config.json << 'EOF'
           {
-            "appId": "com.lumen.studio.debug",
-            "appName": "Lumen Studio Debug",
+            "appId": "com.lumen.studio.timeline",
+            "appName": "Lumen Studio Timeline",
             "webDir": "dist"
           }
           EOF
