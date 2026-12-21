@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  ZIP_NAME: lumen-wav2vec2-integrated-source.zip
+  ZIP_NAME: lumen-documents-save.zip
 
 jobs:
   build:
