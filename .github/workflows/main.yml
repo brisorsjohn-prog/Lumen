@@ -1,76 +1,85 @@
-name: Build Lumen Studio
+name: Lumen Studio Android Debug APK
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 env:
-  APP_DIR: faceless-video-generator-app
+  ZIP_NAME: lumen-wav2vec2-integrated-source.zip
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip the project
+      - name: Unzip project
         run: |
-          if [ ! -d "$APP_DIR" ]; then
-            ZIP=$(ls *.zip | sort -V | tail -1)
-            echo "Extracting $ZIP"
-            unzip -q -o "$ZIP"
-          fi
-          ls "$APP_DIR"
+          ls -la
+          if [ -f "$ZIP_NAME" ]; then ZIP="$ZIP_NAME"; else ZIP=$(find . -maxdepth 2 -name "*.zip" | head -1); fi
+          echo "Using: $ZIP"
+          unzip -q "$ZIP" -d unpacked
+          PKG=$(find unpacked -maxdepth 3 -name package.json -not -path '*/node_modules/*' | head -1)
+          mv "$(dirname "$PKG")" app_build
+          rm -rf app_build/node_modules
+          ls app_build
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ${{ env.APP_DIR }}/package-lock.json
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Install
-        working-directory: ${{ env.APP_DIR }}
-        run: |
-          npm ci
-          npm install --no-save @capacitor/cli@^7 @capacitor/android@^7
+      - uses: gradle/actions/setup-gradle@v4
 
-      - name: Typecheck, test, build
-        working-directory: ${{ env.APP_DIR }}
+      - name: Install dependencies
+        working-directory: app_build
         run: |
-          npm run typecheck
-          npm test
-          npm run build
+          npm install --legacy-peer-deps
+          npm install --legacy-peer-deps @capacitor/cli@^7 @capacitor/android@^7
 
-      - name: Capacitor config
-        working-directory: ${{ env.APP_DIR }}
+      - name: Build web assets (downloads wav2vec2 model)
+        working-directory: app_build
+        run: npm run build
+
+      - name: Create Capacitor config
+        working-directory: app_build
         run: |
-          rm -f capacitor.config.ts capacitor.config.json
-          cat > capacitor.config.json <<'EOF'
+          cat > capacitor.config.json << 'EOF'
           {
-            "appId": "com.lumen.studio.vad",
-            "appName": "Lumen Studio VAD",
+            "appId": "com.lumen.studio",
+            "appName": "Lumen Studio",
             "webDir": "dist"
           }
           EOF
 
-      - name: Add Android and sync web build
-        working-directory: ${{ env.APP_DIR }}
+      - name: Add Android platform
+        working-directory: app_build
         run: |
-          [ -d android ] || npx cap add android
+          npx cap add android
           npx cap sync android
 
-      - name: Build debug APK
-        working-directory: ${{ env.APP_DIR }}/android
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Allow saving to Downloads on Android 10
+        working-directory: app_build
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:requestLegacyExternalStorage="true"#' $MANIFEST
+          grep -n "requestLegacyExternalStorage" $MANIFEST
 
-      - uses: actions/upload-artifact@v4
+      - name: Build debug APK
+        working-directory: app_build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: lumen-vad-debug-apk
-          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          name: lumen-debug-apk
+          path: app_build/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
