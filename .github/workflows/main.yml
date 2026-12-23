@@ -1,98 +1,91 @@
-name: Lumen Studio Android Debug APK
+name: Build Faceless Studio Android APK
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-env:
-  ZIP_NAME: lumen-tap-cut.zip
-  APP_ID: com.lumen.studio.timeline
-  APP_NAME: Lumen Studio Timeline
+  push:
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-
     steps:
-      - name: Checkout repo
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Unzip project
+      - name: Find the project
         run: |
-          ZIP_PATH=$(find . -maxdepth 3 -name "$ZIP_NAME" | head -n 1)
-          if [ -z "$ZIP_PATH" ]; then
-            echo "Zip not found: $ZIP_NAME"
+          root=.
+          zip=$(find . -maxdepth 1 -name 'Frame-studio*.zip' | sort -V | tail -n 1)
+          if [ -z "$zip" ] && ! find . -name settings.gradle.kts | grep -q .; then
+            zip=$(find . -name '*.zip' | sort -V | tail -n 1)
+          fi
+          if [ -n "$zip" ]; then
+            echo "Building from $zip"
+            root="$RUNNER_TEMP/unzipped"
+            unzip -q "$zip" -d "$root"
+          fi
+          file=$(find "$root" -name settings.gradle.kts | head -n 1)
+          if [ -z "$file" ]; then
+            echo "::error::settings.gradle.kts not found"
             exit 1
           fi
-          rm -rf unzipped && mkdir unzipped
-          unzip -q "$ZIP_PATH" -d unzipped
-          PKG=$(find unzipped -maxdepth 3 -name package.json | head -n 1)
-          if [ -z "$PKG" ]; then
-            echo "package.json not found inside $ZIP_NAME"
-            exit 1
-          fi
-          SRC_DIR=$(dirname "$PKG")
-          rm -rf app_build
-          mv "$SRC_DIR" app_build
-          rm -rf app_build/node_modules
+          echo "PROJECT_DIR=$(dirname "$file")" >> "$GITHUB_ENV"
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Setup Java
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '17'
 
-      - name: Setup Gradle
+      - name: Run aligner unit tests (JVM, no Android)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          mkdir -p build/jvm
+          javac -d build/jvm \
+            app/src/main/java/com/mich/facelessnative/audio/CtcAligner.java \
+            app/src/main/java/com/mich/facelessnative/audio/NemoFeatures.java \
+            jvm-tests/CtcAlignerTest.java
+          java -cp build/jvm CtcAlignerTest
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Install dependencies
-        working-directory: app_build
+      - name: Fetch sherpa-onnx library
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          npm install --legacy-peer-deps
-          npm install --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          mkdir -p app/libs
+          curl -fL -o app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
 
-      - name: Build web app
-        working-directory: app_build
-        run: npm run build
-
-      - name: Write Capacitor config
-        working-directory: app_build
+      - name: Set app ID, name and version
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          cat > capacitor.config.json <<EOF
-          {
-            "appId": "$APP_ID",
-            "appName": "$APP_NAME",
-            "webDir": "dist"
-          }
-          EOF
-
-      - name: Add and sync Android
-        working-directory: app_build
-        run: |
-          npx cap add android
-          npx cap sync android
-
-      - name: Allow legacy external storage
-        working-directory: app_build
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          sed -i 's|<application|<application android:requestLegacyExternalStorage="true"|' "$MANIFEST"
+          sed -i 's/applicationId = ".*"/applicationId = "com.mich.faceless.paperband"/' app/build.gradle.kts
+          sed -i "s/versionCode = [0-9]*/versionCode = $((100 + GITHUB_RUN_NUMBER))/" app/build.gradle.kts
+          sed -i 's/android:label="[^"]*"/android:label="Faceless Studio New"/' app/src/main/AndroidManifest.xml
 
       - name: Build debug APK
-        working-directory: app_build/android
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Sign with the same key every build
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleDebug
+          echo "MIIEQwIBAzCCA/kGCSqGSIb3DQEHAaCCA+oEggPmMIID4jCCAoIGCSqGSIb3DQEHBqCCAnMwggJvAgEAMIICaAYJKoZIhvcNAQcBMFcGCSqGSIb3DQEFDTBKMCkGCSqGSIb3DQEFDDAcBAj9nvAM98vi5wICCAAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEED0BMaK0/UmWGiTvqIPXWH6AggIAQJ4GkjvsPrpIFWODjMsBsZkO74lmCqN1YcFj+kJndx7gHE9Pkpa33V8ARLcXWXum6esspG6qaQMxitm+qaS/0DeJgOM/YNP9H/SCns8sLFkZyJE8ZN6habcFMLaGMgZ0vXALzCsR0QKTxO2aAOsHQ6y6CxdGZsNAhdUcTMZ8RUepiv87Al3hOHi4DKnz2YrSLq4F6l8iD3xY4r4eMachoyhUw1VcE8U3tfC/cV0kg0OwJffGCeN175TehGnqtvVqan1YfaI+uuT9dQSgnlHSZZLazuU/pPBHYgErsEdhFfLoN/KoistbSA/Vj1xCwEXBP6YGxpedjJbl/6wnivwGZRv4H3JTL1CGRBZg1nK0FCeOKBz77Tn3nlvlfPGZG+i16XRv2ocQmcJfbg5NpjqGhDWfhQYsgRptqFIGGast3WjN/mrxJNsJBQA3+ULSKYxz7aL3aKIX8YFKehJqg6D7+sAFsPkj0hcArPkq7376b55HThhUIiDbMMdGYhy+eXcsBVlr4Zn+Do/I34dQv1ljgO3Q99k03xAwsnYDT3Pjvf2czqCDplzZM+nhtEo5f4lvx4D2Ecnh9+dt+VjQmLXTVAqvKo3HsDtfFEoIUw3dekIbUoHpQ4edgJ4IzSVR4SW+CrWUNU2QWCxtZnrRzTDNoz+eejJkMZ3lXzfOWNTsdmwwggFYBgkqhkiG9w0BBwGgggFJBIIBRTCCAUEwggE9BgsqhkiG9w0BDAoBAqCB7zCB7DBXBgkqhkiG9w0BBQ0wSjApBgkqhkiG9w0BBQwwHAQIGDIM6SlpJ4MCAggAMAwGCCqGSIb3DQIJBQAwHQYJYIZIAWUDBAEqBBAqH8tTPGl0NfCCLS5QQGRNBIGQNzFuInfZWTDPLZHARcoz7loMKUXUzgYASOJxSaHKkE3XxoTe7OGVLpvwIW3zGeyZkEmyX/RdUSyWyomdqmmsX2hahaR8OY0H4G38mGeGfxTnrqAIeCIibWxCY4VukMN+h2YeicTsyGnF3ByMJY7YugYlS5SpiDbwXfTKesGkEflEsDBMKkbwzbSNRDa6yK5MMTwwFQYJKoZIhvcNAQkUMQgeBgBrAGUAeTAjBgkqhkiG9w0BCRUxFgQUbAKKsSoKcO97x21a39O60yDNOq8wQTAxMA0GCWCGSAFlAwQCAQUABCDP2LSJDrvHzzFN8jRZuYLCQSEKtb0Almpyy9lXL+L1MgQI/fj1dhgYtgMCAggA" | base64 -d > "$RUNNER_TEMP/key.p12"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/key.p12" --ks-pass pass:android --ks-key-alias key app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: lumen-debug-apk
-          path: app_build/android/app/build/outputs/apk/debug/app-debug.apk
+          name: faceless-studio-native-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
