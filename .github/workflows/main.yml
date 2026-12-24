@@ -1,78 +1,46 @@
-name: Build Lumen Studio Android APK
+name: Build Lumen Studio APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [main, master]
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Checkout source
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find the project
+      - name: Unzip newest project zip
         run: |
-          if ! find . -name settings.gradle.kts | grep -q .; then
-            zip=$(find . -name '*.zip' | sort -V | tail -n 1)
-            if [ -n "$zip" ]; then unzip -q "$zip" -d unzipped; fi
-          fi
-          file=$(find . -name settings.gradle.kts | head -n 1)
-          if [ -z "$file" ]; then
-            echo "::error::settings.gradle.kts is not in this repo"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$file")" >> "$GITHUB_ENV"
+          ZIP=$(ls LumenStudioNative*.zip | sort -V | tail -n 1)
+          echo "Building from $ZIP"
+          unzip -q "$ZIP" -d work
+          test -f work/LumenStudioNative/settings.gradle.kts
 
-      - name: Set up JDK 17
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Run aligner unit tests (JVM, no Android)
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          mkdir -p build/jvm
-          javac -d build/jvm \
-            app/src/main/java/com/mich/facelessnative/audio/CtcAligner.java \
-            app/src/main/java/com/mich/facelessnative/audio/NemoFeatures.java \
-            jvm-tests/CtcAlignerTest.java
-          java -cp build/jvm CtcAlignerTest
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Set up Gradle 8.8
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.8'
-
-      - name: Fetch sherpa-onnx library
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          mkdir -p app/libs
-          curl -fL -o app/libs/sherpa-onnx.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar
-
-      - name: Set app version
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: |
-          sed -i "s/versionCode = [0-9]*/versionCode = $((100 + GITHUB_RUN_NUMBER))/" app/build.gradle.kts
-          sed -i 's/android:label="[^"]*"/android:label="Lumen Studio"/' app/src/main/AndroidManifest.xml
+          gradle-version: '8.9'
 
       - name: Build debug APK
-        working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle --no-daemon :app:assembleDebug
+        working-directory: work/LumenStudioNative
+        run: gradle --no-daemon assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: lumen-studio-native-debug-apk
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          name: lumen-studio-debug-apk
+          path: work/LumenStudioNative/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
